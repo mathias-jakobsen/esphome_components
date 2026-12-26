@@ -22,7 +22,7 @@ Reference a tagged release in your ESPHome YAML configuration:
 
 ```yaml
 external_components:
-  - source: github://mathias-jakobsen/esphome_components@v1.0.0-beta01
+  - source: github://mathias-jakobsen/esphome_components@v1.0.0
     components: [wavin_ahc9000]
 ```
 
