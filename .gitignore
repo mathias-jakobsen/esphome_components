@@ -1,2 +1,19 @@
+# Python & virtual environment
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
 
-*.bak
+# ESPHome & PlatformIO build artifacts
+.esphome/
+**/.esphome/
+.pio/
+build/
+
+# Temporary release files
+release_notes.md
+
+# Editor & OS files
+.DS_Store
+*.swp
+*.swo

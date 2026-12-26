@@ -1,0 +1,38 @@
+name: Validate
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate-and-compile:
+    name: Validate and compile ESPHome fixtures
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache ESPHome toolchains and build files
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/esphome
+            ~/.platformio
+            tests/.esphome
+          key: ${{ runner.os }}-esphome-${{ hashFiles('tests/*.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-esphome-
+
+      - name: Install ESPHome
+        run: pip install --upgrade esphome
+
+      - name: Run repository validation and compile fixtures
+        run: python3 scripts/validate.py --compile

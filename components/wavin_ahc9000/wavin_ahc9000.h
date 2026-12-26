@@ -1,603 +1,427 @@
 #pragma once
 
 #include "esphome/core/component.h"
-#include "esphome/core/log.h"
+#include "esphome/core/gpio.h"
 #include "esphome/core/helpers.h"
+#include "esphome/core/log.h"
 #include "esphome/components/uart/uart.h"
-#include "esphome/components/climate/climate.h"
-#include "esphome/components/sensor/sensor.h"
-#include "esphome/components/binary_sensor/binary_sensor.h"
 
-#include <vector>
-#include <deque>
-#include <map>
-#include <set>
-#include <algorithm>
-#include <cmath>
+#ifdef USE_CLIMATE
+#include "esphome/components/climate/climate.h"
+#endif
+#ifdef USE_SENSOR
+#include "esphome/components/sensor/sensor.h"
+#endif
+#ifdef USE_BINARY_SENSOR
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
+#ifdef USE_SWITCH
+#include "esphome/components/switch/switch.h"
+#endif
+#ifdef USE_TEXT_SENSOR
+#include "esphome/components/text_sensor/text_sensor.h"
+#endif
+
 #include <array>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <string>
+#include <vector>
 
 namespace esphome {
 namespace wavin_ahc9000 {
 
 static const char *const TAG = "wavin_ahc9000";
 
-// Wavin Modbus Protocol Constants
-static constexpr uint8_t DEVICE_ADDR = 0x01;
-static constexpr uint8_t FC_READ     = 0x43;
-static constexpr uint8_t FC_WRITE    = 0x44;
+// Wavin AHC9000 / Jablotron AC-116 Modbus RTU protocol constants
+static constexpr uint8_t FC_READ = 0x43;
+static constexpr uint8_t FC_WRITE = 0x44;
 static constexpr uint8_t FC_WRITE_MASKED = 0x45;
 
+static constexpr uint8_t CAT_MAIN = 0x00;
 static constexpr uint8_t CAT_ELEMENTS = 0x01;
-static constexpr uint8_t CAT_PACKED   = 0x02;
+static constexpr uint8_t CAT_PACKED = 0x02;
 static constexpr uint8_t CAT_CHANNELS = 0x03;
+static constexpr uint8_t CAT_INFO = 0x07;
 
-static constexpr uint8_t CH_TIMER_EVENT = 0x00;
-static constexpr uint16_t CH_TIMER_EVENT_OUTP_ON_MASK = 0x0010;
-static constexpr uint8_t CH_PRIMARY_ELEMENT = 0x02;
-static constexpr uint16_t CH_PRIMARY_ELEMENT_ELEMENT_MASK = 0x003F;
-static constexpr uint16_t CH_PRIMARY_ELEMENT_ALL_TP_LOST_MASK = 0x0400;
+// Main category (0x00) registers
+static constexpr uint8_t MAIN_STATUS_L = 0x08;
+static constexpr uint16_t MAIN_STATUS_L_GLOB_STBY_MASK = 0x8000;
+static constexpr uint16_t MAIN_STATUS_L_INLET_SENS_MASK = 0x0800;
+static constexpr uint16_t MAIN_STATUS_L_DHW_SENS_MASK = 0x0400;
+static constexpr uint8_t MAIN_DHW_SENSOR = 0x0E;
+static constexpr uint8_t MAIN_INLET_SENSOR = 0x0F;
+static constexpr uint8_t MAIN_TOTAL_CURRENT_L = 0x10;
+static constexpr uint8_t MAIN_TOTAL_CURRENT_H = 0x11;
 
+// Elements category (0x01) registers
 static constexpr uint8_t ELEM_AIR_TEMPERATURE = 0x04;
 static constexpr uint8_t ELEM_FLOOR_TEMPERATURE = 0x05;
+static constexpr uint8_t ELEM_DEW_POINT_TEMPERATURE = 0x06;
+static constexpr uint8_t ELEM_RELATIVE_HUMIDITY = 0x07;
 static constexpr uint8_t ELEM_STATUS = 0x08;
 static constexpr uint8_t ELEM_RSSI = 0x09;
 static constexpr uint8_t ELEM_BATTERY_STATUS = 0x0A;
 
-static constexpr uint8_t PACKED_MANUAL_TEMPERATURE = 0x00;
-static constexpr uint8_t PACKED_CONFIGURATION = 0x07;
-static constexpr uint16_t PACKED_CONFIGURATION_MODE_MASK = 0x0007;
-static constexpr uint16_t PACKED_CONFIGURATION_MODE_STANDBY = 0x0001;
+static constexpr uint16_t ELEM_STATUS_ALIVE_MASK = 0x8000;
+static constexpr uint16_t ELEM_STATUS_LOST_MASK = 0x0800;
+static constexpr uint16_t ELEM_STATUS_LOW_BATT_MASK = 0x0400;
 
-// Modbus CRC16
-inline uint16_t crc16(const uint8_t *frame, size_t len) {
-  uint16_t temp = 0xFFFF;
-  for (size_t i = 0; i < len; i++) {
-    temp ^= frame[i];
-    for (uint8_t j = 0; j < 8; j++) {
-      bool flag = temp & 0x0001;
-      temp >>= 1;
-      if (flag) temp ^= 0xA001;
-    }
-  }
-  return temp;
-}
+// Packed data category (0x02) registers
+static constexpr uint8_t PACKED_MANUAL_TEMPERATURE = 0x00;
+static constexpr uint8_t PACKED_COMFORT_TEMPERATURE = 0x01;
+static constexpr uint8_t PACKED_ECO_TEMPERATURE = 0x02;
+static constexpr uint8_t PACKED_HOLIDAY_TEMPERATURE = 0x03;
+static constexpr uint8_t PACKED_STANDBY_TEMPERATURE = 0x04;
+static constexpr uint8_t PACKED_PARTY_TEMPERATURE = 0x05;
+static constexpr uint8_t PACKED_CONFIGURATION = 0x07;
+static constexpr uint8_t PACKED_MINIMUM_TEMPERATURE = 0x08;
+static constexpr uint8_t PACKED_MAXIMUM_TEMPERATURE = 0x09;
+static constexpr uint8_t PACKED_DESIRED_TEMPERATURE = 0x10;
+
+static constexpr uint16_t PACKED_CFG_FLOOR_SENS_MASK = 0x8000;
+static constexpr uint16_t PACKED_CFG_FLOOR_ENA_MASK = 0x4000;
+static constexpr uint16_t PACKED_CFG_COOL_MODE_MASK = 0x2000;
+static constexpr uint16_t PACKED_CFG_ADAPT_MODE_MASK = 0x1000;
+static constexpr uint16_t PACKED_CFG_INT_LOCK_MASK = 0x0800;
+static constexpr uint16_t PACKED_CFG_CTRL_LOCK_MASK = 0x0400;
+static constexpr uint16_t PACKED_CFG_HOTEL_MODE_MASK = 0x0200;
+static constexpr uint16_t PACKED_CFG_SCHED_ENA_MASK = 0x0008;
+static constexpr uint16_t PACKED_CFG_MODE_MASK = 0x0007;
+static constexpr uint16_t PACKED_CFG_MODE_KEEP_MASK = 0xFFF0;  // Clears SCHED_ENA + MODE[2:0]
+
+static constexpr uint8_t WAVIN_MODE_MANUAL = 0x00;
+static constexpr uint8_t WAVIN_MODE_STANDBY = 0x01;
+static constexpr uint8_t WAVIN_MODE_ECO = 0x02;
+static constexpr uint8_t WAVIN_MODE_COMFORT = 0x03;
+static constexpr uint8_t WAVIN_MODE_PARTY = 0x04;
+static constexpr uint8_t WAVIN_MODE_HOLIDAY = 0x05;
+
+// Channels category (0x03) registers
+static constexpr uint8_t CH_TIMER_EVENT = 0x00;
+static constexpr uint8_t CH_CURRENT_CONSUMPTION = 0x01;
+static constexpr uint8_t CH_PRIMARY_ELEMENT = 0x02;
+
+static constexpr uint16_t CH_TIMER_EVENT_OVER_CURR_MASK = 0x8000;
+static constexpr uint16_t CH_TIMER_EVENT_FROST_ALARM_MASK = 0x4000;
+static constexpr uint16_t CH_TIMER_EVENT_BLKD_MASK = 0x1000;
+static constexpr uint16_t CH_TIMER_EVENT_LOST_MASK = 0x0800;
+static constexpr uint16_t CH_TIMER_EVENT_OUTP_ON_MASK = 0x0010;
+
+static constexpr uint16_t CH_PRIMARY_ELEMENT_ALL_TP_LOST_MASK = 0x0400;
+static constexpr uint16_t CH_PRIMARY_ELEMENT_ELEMENT_MASK = 0x003F;
+
+// Info category (0x07) registers
+static constexpr uint8_t INFO_ADDRESS_L = 0x00;
+
+static constexpr uint16_t INVALID_TEMP_SENTINEL = 0x7FFF;
+static constexpr float CURRENT_MA_PER_LSB = 0.54f;
+static constexpr float ACTUATOR_VOLTAGE_V = 24.0f;
+static constexpr uint8_t MAX_CHANNELS = 16;
+static constexpr uint8_t MAX_WRITE_RETRIES = 2;
+
+enum class SwitchFeature : uint8_t {
+  CHILD_LOCK = 0,
+  SERVICE_LOCK = 1,
+  ADAPTIVE_MODE = 2,
+  FLOOR_SENSOR_ENABLE = 3,
+};
 
 struct ChannelState {
   uint8_t primary_index{0};
+  bool has_channel_data{false};
+  bool has_element_data{false};
+  bool has_packed_data{false};
+
   bool paired{false};
   bool all_tp_lost{false};
+  bool elem_alive{false};
+  bool elem_lost{false};
+  bool low_battery{false};
+  bool heating{false};
+  bool overcurrent{false};
+  bool frost_alarm{false};
+  bool blocked{false};
+  bool floor_sensor_present{false};
+
   float current_temp_c{NAN};
   float floor_temp_c{NAN};
-  float setpoint_c{20.0f};
-  uint8_t battery_pct{100};
-  bool low_battery{false};
-  float rssi{-60.0f};
-  climate::ClimateMode mode{climate::CLIMATE_MODE_HEAT};
-  climate::ClimateAction action{climate::CLIMATE_ACTION_IDLE};
+  float dew_point_c{NAN};
+  float humidity_pct{NAN};
+  float manual_temp_c{NAN};
+  float desired_temp_c{NAN};
+  float setpoint_c{NAN};
+  float min_temp_c{5.0f};
+  float max_temp_c{35.0f};
+
+  uint8_t battery_pct{0};
+  bool has_battery{false};
+  float rssi_cu_dbm{NAN};
+  float rssi_el_dbm{NAN};
+  float current_ma{NAN};
+  float power_w{NAN};
+
+  uint16_t configuration{0};
+  uint8_t raw_mode{WAVIN_MODE_MANUAL};
+  bool schedule_enabled{false};
+
+  bool is_online() const {
+    if (!paired)
+      return false;
+    if (all_tp_lost)
+      return false;
+    if (has_element_data)
+      return elem_alive && !elem_lost;
+    return true;
+  }
 };
 
-class WavinUpdatableEntity {
- public:
-  virtual ~WavinUpdatableEntity() = default;
-  virtual void update_state() = 0;
+struct GatewayState {
+  bool has_info{false};
+  bool has_main{false};
+  uint32_t physical_address{0};
+  std::string device_name;
+  std::string hardware_version;
+  std::string software_version;
+
+  bool global_standby{false};
+  bool inlet_sensor_present{false};
+  bool dhw_sensor_present{false};
+  float inlet_temp_c{NAN};
+  float dhw_temp_c{NAN};
+  float total_current_ma{NAN};
+  float total_power_w{NAN};
 };
 
-struct ModbusReq {
-  uint8_t ch;
-  uint8_t category;
-  uint8_t page;
-  uint8_t index;
+struct ModbusTransaction {
+  uint8_t function_code{FC_READ};
+  uint8_t channel{0};  // 1..16 for channel-scoped requests, 0 for main/info
+  uint8_t category{0};
+  uint8_t page{0};
+  uint8_t index{0};
   uint8_t count{1};
+  uint16_t write_data{0};
+  uint16_t write_mask{0xFFFF};
+  uint8_t retries_left{0};
 };
+
+class WavinAHC9000Component;
+
+#ifdef USE_CLIMATE
+class WavinZoneClimate : public climate::Climate {
+ public:
+  WavinZoneClimate(WavinAHC9000Component *parent, std::vector<uint8_t> channels, bool enable_presets);
+  void update_from_hub();
+  bool watches_channel(uint8_t channel) const;
+
+ protected:
+  climate::ClimateTraits traits() override;
+  void control(const climate::ClimateCall &call) override;
+
+  WavinAHC9000Component *parent_;
+  std::vector<uint8_t> channels_;
+  bool enable_presets_{true};
+  bool has_published_{false};
+};
+#endif
+
+#ifdef USE_SWITCH
+class WavinChannelSwitch : public switch_::Switch {
+ public:
+  WavinChannelSwitch(WavinAHC9000Component *parent, std::vector<uint8_t> channels, SwitchFeature feature);
+  void update_from_hub();
+  bool watches_channel(uint8_t channel) const;
+
+ protected:
+  void write_state(bool state) override;
+
+  WavinAHC9000Component *parent_;
+  std::vector<uint8_t> channels_;
+  SwitchFeature feature_;
+};
+#endif
 
 class WavinAHC9000Component : public PollingComponent, public uart::UARTDevice {
  public:
-  WavinAHC9000Component() {
-    this->channel_paired_sensors_.fill(nullptr);
-  }
-  WavinAHC9000Component(uart::UARTComponent *parent) : uart::UARTDevice(parent) {
-    this->channel_paired_sensors_.fill(nullptr);
-  }
+  WavinAHC9000Component() = default;
 
+  void set_address(uint8_t address) { this->address_ = address; }
   void set_flow_control_pin(GPIOPin *pin) { this->flow_control_pin_ = pin; }
-  void set_receive_timeout_ms(uint32_t timeout) { this->receive_timeout_ms_ = timeout; }
-  void set_channel_paired_sensor(uint8_t channel, binary_sensor::BinarySensor *sensor) {
-    if (channel >= 1 && channel <= 16) {
-      this->channel_paired_sensors_[channel - 1] = sensor;
-    }
+  void set_receive_timeout_ms(uint32_t timeout_ms) { this->receive_timeout_ms_ = timeout_ms; }
+
+  const ChannelState &get_channel_data(uint8_t channel) const;
+  const GatewayState &get_gateway_data() const { return this->gateway_; }
+
+  // Entity registrations called from Python codegen
+#ifdef USE_CLIMATE
+  void register_climate(WavinZoneClimate *climate_entity) { this->climates_.push_back(climate_entity); }
+#endif
+#ifdef USE_SWITCH
+  void register_switch(WavinChannelSwitch *switch_entity) { this->switches_.push_back(switch_entity); }
+#endif
+
+#ifdef USE_SENSOR
+  void set_channel_temperature_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_floor_temperature_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_dew_point_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_humidity_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_battery_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_rssi_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_rssi_element_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_current_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_power_sensor(uint8_t ch, sensor::Sensor *s);
+  void set_channel_desired_temperature_sensor(uint8_t ch, sensor::Sensor *s);
+
+  void set_total_current_sensor(sensor::Sensor *s) {
+    this->total_current_sensor_ = s;
+    this->poll_main_ = true;
   }
-
-  void register_updatable(WavinUpdatableEntity *e) { this->updatable_entities_.push_back(e); }
-
-  const ChannelState &get_channel_data(uint8_t channel) const {
-    static ChannelState empty_state;
-    if (channel >= 1 && channel <= 16) {
-      return this->channels_[channel - 1];
-    }
-    return empty_state;
+  void set_total_power_sensor(sensor::Sensor *s) {
+    this->total_power_sensor_ = s;
+    this->poll_main_ = true;
   }
-
-  void setup() override {
-    ESP_LOGCONFIG(TAG, "Setting up Wavin AHC9000 Modbus RTU Component...");
-    if (this->flow_control_pin_ != nullptr) {
-      this->flow_control_pin_->setup();
-      this->flow_control_pin_->digital_write(false);
-    }
+  void set_inlet_temperature_sensor(sensor::Sensor *s) {
+    this->inlet_temperature_sensor_ = s;
+    this->poll_main_ = true;
   }
-
-  void update() override {
-    // Non-blocking background queue creation: populate 1-register requests for channels 1..16
-    for (uint8_t ch = 1; ch <= 16; ch++) {
-      uint8_t page = ch - 1;
-      this->queue_req_(ch, CAT_CHANNELS, page, CH_PRIMARY_ELEMENT, 1);
-      this->queue_req_(ch, CAT_PACKED, page, PACKED_CONFIGURATION, 1);
-      this->queue_req_(ch, CAT_PACKED, page, PACKED_MANUAL_TEMPERATURE, 1);
-      this->queue_req_(ch, CAT_CHANNELS, page, CH_TIMER_EVENT, 1);
-    }
+  void set_dhw_temperature_sensor(sensor::Sensor *s) {
+    this->dhw_temperature_sensor_ = s;
+    this->poll_main_ = true;
   }
+#endif
 
-  void loop() override {
-    // Process serial incoming bytes
-    while (this->available()) {
-      uint8_t b;
-      this->read_byte(&b);
-      this->rx_buf_.push_back(b);
-    }
+#ifdef USE_BINARY_SENSOR
+  void set_channel_paired_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_online_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_lost_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_low_battery_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_overcurrent_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_frost_alarm_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_blocked_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void set_channel_floor_sensor_present_sensor(uint8_t ch, binary_sensor::BinarySensor *s);
+  void add_heating_demand_sensor(std::vector<uint8_t> channels, binary_sensor::BinarySensor *s);
 
-    uint32_t now = millis();
-
-    switch (this->fsm_state_) {
-      case FSM_IDLE: {
-        if (!this->req_queue_.empty() && (now - this->last_tx_time_ > 35)) {
-          this->current_req_ = this->req_queue_.front();
-          this->req_queue_.pop_front();
-
-          // Send 8-byte Modbus read frame
-          uint8_t msg[8];
-          msg[0] = DEVICE_ADDR;
-          msg[1] = FC_READ;
-          msg[2] = this->current_req_.category;
-          msg[3] = this->current_req_.index;
-          msg[4] = this->current_req_.page;
-          msg[5] = this->current_req_.count;
-          uint16_t crc = crc16(msg, 6);
-          msg[6] = crc & 0xFF;
-          msg[7] = crc >> 8;
-
-          // Clear RX buffer and flush UART
-          this->rx_buf_.clear();
-
-          if (this->flow_control_pin_ != nullptr) this->flow_control_pin_->digital_write(true);
-          this->write_array(msg, 8);
-          this->flush();
-          delayMicroseconds(200);
-          if (this->flow_control_pin_ != nullptr) this->flow_control_pin_->digital_write(false);
-
-          this->last_tx_time_ = now;
-          this->fsm_state_ = FSM_WAITING;
-        }
-        break;
-      }
-      case FSM_WAITING: {
-        // Strip leading garbage bytes until 0x01 0x43 header
-        while (this->rx_buf_.size() >= 2) {
-          if (this->rx_buf_[0] == DEVICE_ADDR && (this->rx_buf_[1] == FC_READ || (this->rx_buf_[1] & 0x80) != 0)) {
-            break;
-          }
-          this->rx_buf_.erase(this->rx_buf_.begin());
-        }
-
-        if (this->rx_buf_.size() >= 5) {
-          uint8_t byte_cnt = this->rx_buf_[2];
-          size_t expected_len = 5 + byte_cnt;
-
-          if (this->rx_buf_.size() >= expected_len) {
-            uint16_t frame_crc = crc16(this->rx_buf_.data(), expected_len);
-            if (frame_crc == 0) { // Valid CRC
-              std::vector<uint16_t> registers;
-              for (size_t i = 0; i + 1 < byte_cnt; i += 2) {
-                uint16_t val = (this->rx_buf_[3 + i] << 8) | this->rx_buf_[3 + i + 1];
-                registers.push_back(val);
-              }
-              this->process_response_(this->current_req_, registers);
-            }
-            this->rx_buf_.clear();
-            this->fsm_state_ = FSM_IDLE;
-          }
-        }
-
-        // Timeout handler (250ms max per packet)
-        if (this->fsm_state_ == FSM_WAITING && (now - this->last_tx_time_ > 250)) {
-          this->rx_buf_.clear();
-          this->fsm_state_ = FSM_IDLE;
-        }
-        break;
-      }
-    }
+  void set_global_standby_sensor(binary_sensor::BinarySensor *s) {
+    this->global_standby_sensor_ = s;
+    this->poll_main_ = true;
   }
+#endif
 
-  void write_setpoint(const std::vector<uint8_t> &channels, float celsius) {
-    uint16_t raw_temp = static_cast<uint16_t>(celsius * 10.0f + 0.5f);
-    for (uint8_t ch : channels) {
-      if (ch < 1 || ch > 16) continue;
-      this->send_write_reg_(CAT_PACKED, ch - 1, PACKED_MANUAL_TEMPERATURE, raw_temp);
-    }
-  }
+#ifdef USE_TEXT_SENSOR
+  void set_device_name_text_sensor(text_sensor::TextSensor *s) { this->device_name_sensor_ = s; }
+  void set_hardware_version_text_sensor(text_sensor::TextSensor *s) { this->hardware_version_sensor_ = s; }
+  void set_software_version_text_sensor(text_sensor::TextSensor *s) { this->software_version_sensor_ = s; }
+#endif
 
-  void write_mode(const std::vector<uint8_t> &channels, climate::ClimateMode mode) {
-    uint16_t mode_val = (mode == climate::CLIMATE_MODE_OFF) ? PACKED_CONFIGURATION_MODE_STANDBY : 0x0000;
-    for (uint8_t ch : channels) {
-      if (ch < 1 || ch > 16) continue;
-      this->send_write_masked_reg_(CAT_PACKED, ch - 1, PACKED_CONFIGURATION, 0xFFF8, mode_val);
-    }
-  }
+  // Control commands routed through unified Modbus FSM
+  void write_setpoint(const std::vector<uint8_t> &channels, float celsius, bool ensure_manual_mode);
+  void write_wavin_mode(const std::vector<uint8_t> &channels, uint8_t wavin_mode);
+  void write_config_bit(const std::vector<uint8_t> &channels, uint16_t bit_mask, bool enabled);
+
+  void setup() override;
+  void dump_config() override;
+  void update() override;
+  void loop() override;
 
  protected:
-  void queue_req_(uint8_t ch, uint8_t category, uint8_t page, uint8_t index, uint8_t count = 1) {
-    ModbusReq r;
-    r.ch = ch;
-    r.category = category;
-    r.page = page;
-    r.index = index;
-    r.count = count;
-    this->req_queue_.push_back(r);
-  }
+  static uint16_t crc16_(const uint8_t *frame, size_t len);
+  static float decode_rssi_byte_(uint8_t raw_byte);
+  static uint16_t feature_to_mask_(SwitchFeature feature);
 
-  void process_response_(const ModbusReq &req, const std::vector<uint16_t> &regs) {
-    if (req.ch < 1 || req.ch > 16 || regs.empty()) return;
-    auto &st = this->channels_[req.ch - 1];
+  void queue_read_(uint8_t channel, uint8_t category, uint8_t page, uint8_t index, uint8_t count,
+                   bool front = false);
+  void queue_write_(uint8_t channel, uint8_t category, uint8_t page, uint8_t index, uint16_t value);
+  void queue_write_masked_(uint8_t channel, uint8_t category, uint8_t page, uint8_t index, uint16_t keep_mask,
+                           uint16_t data);
 
-    if (req.category == CAT_CHANNELS && req.index == CH_PRIMARY_ELEMENT) {
-      uint16_t v = regs[0];
-      st.primary_index = v & CH_PRIMARY_ELEMENT_ELEMENT_MASK;
-      st.all_tp_lost = (v & CH_PRIMARY_ELEMENT_ALL_TP_LOST_MASK) != 0;
-      st.paired = (st.primary_index > 0 && !st.all_tp_lost);
+  void transmit_transaction_(const ModbusTransaction &tx);
+  void handle_response_(const ModbusTransaction &tx, const std::vector<uint16_t> &regs);
+  void handle_transaction_failure_(const ModbusTransaction &tx, const char *reason);
 
-      if (this->channel_paired_sensors_[req.ch - 1] != nullptr) {
-        this->channel_paired_sensors_[req.ch - 1]->publish_state(st.paired);
-      }
+  void publish_channel_entities_(uint8_t channel);
+  void publish_gateway_entities_();
+  void publish_info_entities_();
 
-      // If paired, dynamically queue element air temp and battery queries for the element page
-      if (st.paired) {
-        uint8_t elem_page = st.primary_index - 1;
-        this->queue_req_(req.ch, CAT_ELEMENTS, elem_page, ELEM_AIR_TEMPERATURE, 1);
-        this->queue_req_(req.ch, CAT_ELEMENTS, elem_page, ELEM_BATTERY_STATUS, 1);
-      }
-    } else if (req.category == CAT_PACKED && req.index == PACKED_CONFIGURATION) {
-      uint16_t mode_bits = regs[0] & PACKED_CONFIGURATION_MODE_MASK;
-      st.mode = (mode_bits == PACKED_CONFIGURATION_MODE_STANDBY) ? climate::CLIMATE_MODE_OFF : climate::CLIMATE_MODE_HEAT;
-    } else if (req.category == CAT_PACKED && req.index == PACKED_MANUAL_TEMPERATURE) {
-      if (regs[0] != 0x7FFF && regs[0] != 0) {
-        st.setpoint_c = regs[0] / 10.0f;
-      }
-    } else if (req.category == CAT_CHANNELS && req.index == CH_TIMER_EVENT) {
-      bool heating = (regs[0] & CH_TIMER_EVENT_OUTP_ON_MASK) != 0;
-      st.action = heating ? climate::CLIMATE_ACTION_HEATING : climate::CLIMATE_ACTION_IDLE;
-    } else if (req.category == CAT_ELEMENTS && req.index == ELEM_AIR_TEMPERATURE) {
-      if (regs[0] != 0x7FFF) {
-        st.current_temp_c = static_cast<int16_t>(regs[0]) / 10.0f;
-        ESP_LOGI(TAG, "Channel %u Air Temp: %.1f C", req.ch, st.current_temp_c);
-      }
-    } else if (req.category == CAT_ELEMENTS && req.index == ELEM_BATTERY_STATUS) {
-      uint16_t raw_b = regs[0];
-      uint8_t steps = (raw_b > 10) ? 10 : static_cast<uint8_t>(raw_b);
-      st.battery_pct = steps * 10;
-      ESP_LOGI(TAG, "Channel %u Battery: %u pct", req.ch, (unsigned)st.battery_pct);
-    }
+#ifdef USE_SENSOR
+  static void publish_sensor_if_changed_(sensor::Sensor *s, float value, float epsilon = 0.01f);
+#endif
+#ifdef USE_BINARY_SENSOR
+  static void publish_binary_if_changed_(binary_sensor::BinarySensor *s, bool value);
+#endif
 
-    this->notify_sub_device_entities_();
-  }
+  enum class FSMState : uint8_t {
+    IDLE = 0,
+    WAITING = 1,
+  };
 
-  void send_write_reg_(uint8_t category, uint8_t page, uint8_t index, uint16_t value) {
-    uint8_t msg[10];
-    msg[0] = DEVICE_ADDR;
-    msg[1] = FC_WRITE;
-    msg[2] = category;
-    msg[3] = index;
-    msg[4] = page;
-    msg[5] = 1;
-    msg[6] = value >> 8;
-    msg[7] = value & 0xFF;
-    uint16_t crc = crc16(msg, 8);
-    msg[8] = crc & 0xFF;
-    msg[9] = crc >> 8;
-
-    if (this->flow_control_pin_ != nullptr) this->flow_control_pin_->digital_write(true);
-    this->write_array(msg, 10);
-    this->flush();
-    delayMicroseconds(200);
-    if (this->flow_control_pin_ != nullptr) this->flow_control_pin_->digital_write(false);
-  }
-
-  void send_write_masked_reg_(uint8_t category, uint8_t page, uint8_t index, uint16_t and_mask, uint16_t or_mask) {
-    uint8_t msg[12];
-    msg[0] = DEVICE_ADDR;
-    msg[1] = FC_WRITE_MASKED;
-    msg[2] = category;
-    msg[3] = index;
-    msg[4] = page;
-    msg[5] = 1;
-    msg[6] = or_mask >> 8;
-    msg[7] = or_mask & 0xFF;
-    msg[8] = and_mask >> 8;
-    msg[9] = and_mask & 0xFF;
-    uint16_t crc = crc16(msg, 10);
-    msg[10] = crc & 0xFF;
-    msg[11] = crc >> 8;
-
-    if (this->flow_control_pin_ != nullptr) this->flow_control_pin_->digital_write(true);
-    this->write_array(msg, 12);
-    this->flush();
-    delayMicroseconds(200);
-    if (this->flow_control_pin_ != nullptr) this->flow_control_pin_->digital_write(false);
-  }
-
-  void notify_sub_device_entities_() {
-    for (auto *e : this->updatable_entities_) {
-      e->update_state();
-    }
-  }
-
-  enum FSMState { FSM_IDLE, FSM_WAITING };
-
-  FSMState fsm_state_{FSM_IDLE};
-  std::deque<ModbusReq> req_queue_;
-  ModbusReq current_req_;
-  std::vector<uint8_t> rx_buf_;
-  uint32_t last_tx_time_{0};
+  uint8_t address_{0x01};
   uint32_t receive_timeout_ms_{250};
   GPIOPin *flow_control_pin_{nullptr};
+  bool poll_main_{false};
 
-  std::array<ChannelState, 16> channels_;
-  std::array<binary_sensor::BinarySensor *, 16> channel_paired_sensors_;
-  std::vector<WavinUpdatableEntity *> updatable_entities_;
-};
+  FSMState fsm_state_{FSMState::IDLE};
+  std::deque<ModbusTransaction> tx_queue_;
+  ModbusTransaction current_tx_{};
+  std::vector<uint8_t> rx_buf_;
+  uint32_t last_tx_time_{0};
+  uint32_t last_rx_done_time_{0};
 
-class WavinZoneClimate : public climate::Climate, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneClimate(WavinAHC9000Component *parent, std::vector<uint8_t> channels)
-      : parent_(parent), channels_(channels) {}
+  GatewayState gateway_{};
+  std::array<ChannelState, MAX_CHANNELS> channels_{};
 
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-    this->target_temperature = 20.0f;
-    this->current_temperature = NAN;
-    this->mode = climate::CLIMATE_MODE_HEAT;
-    this->action = climate::CLIMATE_ACTION_IDLE;
-  }
+#ifdef USE_CLIMATE
+  std::vector<WavinZoneClimate *> climates_;
+#endif
+#ifdef USE_SWITCH
+  std::vector<WavinChannelSwitch *> switches_;
+#endif
 
-  climate::ClimateTraits traits() override {
-    auto traits = climate::ClimateTraits();
-    traits.set_visual_min_temperature(5.0f);
-    traits.set_visual_max_temperature(35.0f);
-    traits.set_visual_target_temperature_step(0.5f);
-    traits.set_visual_current_temperature_step(0.1f);
-    traits.add_feature_flags(climate::CLIMATE_SUPPORTS_CURRENT_TEMPERATURE);
-    traits.set_supported_modes({climate::CLIMATE_MODE_HEAT, climate::CLIMATE_MODE_OFF});
-    return traits;
-  }
+#ifdef USE_SENSOR
+  struct ChannelSensors {
+    sensor::Sensor *temperature{nullptr};
+    sensor::Sensor *floor_temperature{nullptr};
+    sensor::Sensor *dew_point{nullptr};
+    sensor::Sensor *humidity{nullptr};
+    sensor::Sensor *battery{nullptr};
+    sensor::Sensor *rssi{nullptr};
+    sensor::Sensor *rssi_element{nullptr};
+    sensor::Sensor *current{nullptr};
+    sensor::Sensor *power{nullptr};
+    sensor::Sensor *desired_temperature{nullptr};
+  };
+  std::array<ChannelSensors, MAX_CHANNELS> channel_sensors_{};
+  sensor::Sensor *total_current_sensor_{nullptr};
+  sensor::Sensor *total_power_sensor_{nullptr};
+  sensor::Sensor *inlet_temperature_sensor_{nullptr};
+  sensor::Sensor *dhw_temperature_sensor_{nullptr};
+#endif
 
-  void control(const climate::ClimateCall &call) override {
-    if (call.get_target_temperature().has_value()) {
-      float temp = *call.get_target_temperature();
-      this->target_temperature = temp;
-      this->parent_->write_setpoint(this->channels_, temp);
-    }
-    if (call.get_mode().has_value()) {
-      climate::ClimateMode mode = *call.get_mode();
-      this->mode = mode;
-      this->parent_->write_mode(this->channels_, mode);
-    }
-    this->publish_state();
-  }
+#ifdef USE_BINARY_SENSOR
+  struct ChannelBinarySensors {
+    binary_sensor::BinarySensor *paired{nullptr};
+    binary_sensor::BinarySensor *online{nullptr};
+    binary_sensor::BinarySensor *lost{nullptr};
+    binary_sensor::BinarySensor *low_battery{nullptr};
+    binary_sensor::BinarySensor *overcurrent{nullptr};
+    binary_sensor::BinarySensor *frost_alarm{nullptr};
+    binary_sensor::BinarySensor *blocked{nullptr};
+    binary_sensor::BinarySensor *floor_sensor_present{nullptr};
+  };
+  struct HeatingDemandEntry {
+    std::vector<uint8_t> channels;
+    binary_sensor::BinarySensor *sensor{nullptr};
+  };
+  std::array<ChannelBinarySensors, MAX_CHANNELS> channel_binary_sensors_{};
+  std::vector<HeatingDemandEntry> heating_demand_sensors_;
+  binary_sensor::BinarySensor *global_standby_sensor_{nullptr};
+#endif
 
-  void update_state() override {
-    if (this->channels_.empty() || this->parent_ == nullptr) return;
-
-    uint8_t primary_ch = this->channels_[0];
-    const auto &st = this->parent_->get_channel_data(primary_ch);
-
-    bool changed = false;
-
-    if (!std::isnan(st.current_temp_c)) {
-      if (std::isnan(this->current_temperature) || std::abs(this->current_temperature - st.current_temp_c) > 0.01f) {
-        this->current_temperature = st.current_temp_c;
-        changed = true;
-      }
-    }
-    if (!std::isnan(st.setpoint_c) && (std::isnan(this->target_temperature) || std::abs(this->target_temperature - st.setpoint_c) > 0.01f)) {
-      this->target_temperature = st.setpoint_c;
-      changed = true;
-    }
-    if (this->mode != st.mode) {
-      this->mode = st.mode;
-      changed = true;
-    }
-
-    climate::ClimateAction new_action;
-    if (this->mode == climate::CLIMATE_MODE_OFF) {
-      new_action = climate::CLIMATE_ACTION_OFF;
-    } else {
-      bool any_heating = false;
-      for (uint8_t ch : this->channels_) {
-        if (this->parent_->get_channel_data(ch).action == climate::CLIMATE_ACTION_HEATING) {
-          any_heating = true;
-          break;
-        }
-      }
-      new_action = any_heating ? climate::CLIMATE_ACTION_HEATING : climate::CLIMATE_ACTION_IDLE;
-    }
-
-    if (this->action != new_action) {
-      this->action = new_action;
-      changed = true;
-    }
-
-    // Only publish_state if there were changes AND current_temperature is valid (not NAN)
-    if (changed && !std::isnan(this->current_temperature)) {
-      this->publish_state();
-    }
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  std::vector<uint8_t> channels_;
-};
-
-class WavinZoneTemperatureSensor : public sensor::Sensor, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneTemperatureSensor(WavinAHC9000Component *parent, uint8_t channel)
-      : parent_(parent), channel_(channel) {}
-
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-  }
-
-  void update_state() override {
-    if (this->parent_ == nullptr) return;
-    const auto &st = this->parent_->get_channel_data(this->channel_);
-    if (st.paired && !std::isnan(st.current_temp_c)) {
-      if (!this->has_state() || std::abs(this->state - st.current_temp_c) > 0.01f) {
-        this->publish_state(st.current_temp_c);
-      }
-    }
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  uint8_t channel_;
-};
-
-class WavinZoneBatterySensor : public sensor::Sensor, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneBatterySensor(WavinAHC9000Component *parent, uint8_t channel)
-      : parent_(parent), channel_(channel) {}
-
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-  }
-
-  void update_state() override {
-    if (this->parent_ == nullptr) return;
-    const auto &st = this->parent_->get_channel_data(this->channel_);
-    if (st.paired) {
-      if (!this->has_state() || this->state != (float)st.battery_pct) {
-        this->publish_state(st.battery_pct);
-      }
-    }
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  uint8_t channel_;
-};
-
-class WavinZoneRSSISensor : public sensor::Sensor, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneRSSISensor(WavinAHC9000Component *parent, uint8_t channel)
-      : parent_(parent), channel_(channel) {}
-
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-  }
-
-  void update_state() override {
-    if (this->parent_ == nullptr) return;
-    const auto &st = this->parent_->get_channel_data(this->channel_);
-    if (st.paired && !std::isnan(st.rssi)) {
-      this->publish_state(st.rssi);
-    }
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  uint8_t channel_;
-};
-
-class WavinZoneLowBatterySensor : public binary_sensor::BinarySensor, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneLowBatterySensor(WavinAHC9000Component *parent, uint8_t channel)
-      : parent_(parent), channel_(channel) {}
-
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-    this->publish_state(false);
-  }
-
-  void update_state() override {
-    if (this->parent_ == nullptr) return;
-    const auto &st = this->parent_->get_channel_data(this->channel_);
-    this->publish_state(st.paired && st.low_battery);
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  uint8_t channel_;
-};
-
-class WavinZoneLostSensor : public binary_sensor::BinarySensor, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneLostSensor(WavinAHC9000Component *parent, uint8_t channel)
-      : parent_(parent), channel_(channel) {}
-
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-    this->publish_state(true);
-  }
-
-  void update_state() override {
-    if (this->parent_ == nullptr) return;
-    const auto &st = this->parent_->get_channel_data(this->channel_);
-    bool is_online = st.paired || (!st.all_tp_lost && !std::isnan(st.current_temp_c));
-    if (!this->has_state() || this->state != is_online) {
-      this->publish_state(is_online);
-    }
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  uint8_t channel_;
-};
-
-class WavinZoneHeatingDemandSensor : public binary_sensor::BinarySensor, public Component, public WavinUpdatableEntity {
- public:
-  WavinZoneHeatingDemandSensor(WavinAHC9000Component *parent, std::vector<uint8_t> channels)
-      : parent_(parent), channels_(channels) {}
-
-  void setup() override {
-    if (this->parent_ != nullptr) {
-      this->parent_->register_updatable(this);
-    }
-    this->publish_state(false);
-  }
-
-  void update_state() override {
-    if (this->parent_ == nullptr) return;
-    bool any_heating = false;
-    for (uint8_t ch : this->channels_) {
-      if (this->parent_->get_channel_data(ch).action == climate::CLIMATE_ACTION_HEATING) {
-        any_heating = true;
-        break;
-      }
-    }
-    this->publish_state(any_heating);
-  }
-
- protected:
-  WavinAHC9000Component *parent_;
-  std::vector<uint8_t> channels_;
+#ifdef USE_TEXT_SENSOR
+  text_sensor::TextSensor *device_name_sensor_{nullptr};
+  text_sensor::TextSensor *hardware_version_sensor_{nullptr};
+  text_sensor::TextSensor *software_version_sensor_{nullptr};
+#endif
 };
 
 }  // namespace wavin_ahc9000

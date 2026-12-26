@@ -1,0 +1,324 @@
+# Generic ESP8266 test fixture for local validation and CI compilation.
+# Contains zero personal data, credentials, or installation-specific IDs.
+
+esphome:
+  name: wavin-test-esp8266
+  friendly_name: "Wavin AHC9000 test gateway"
+
+  devices:
+    - id: subdev_zone_1
+      name: "Zone 1 thermostat"
+      relation: via
+    - id: subdev_zone_2
+      name: "Zone 2 thermostat"
+      relation: via
+
+esp8266:
+  board: esp01_1m
+
+external_components:
+  - source:
+      type: local
+      path: ../components
+    components: [wavin_ahc9000]
+
+logger:
+  baud_rate: 0
+
+wifi:
+  ssid: "TestNetwork"
+  password: "TestPassword"
+
+api:
+
+uart:
+  id: uart_wavin
+  tx_pin: GPIO1
+  rx_pin: GPIO3
+  baud_rate: 38400
+  stop_bits: 1
+  data_bits: 8
+  parity: NONE
+
+wavin_ahc9000:
+  id: wavin_hub
+  uart_id: uart_wavin
+  address: 0x01
+  update_interval: 10s
+  receive_timeout: 250ms
+
+climate:
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    name: "Floor heating"
+    id: climate_zone_1
+    device_id: subdev_zone_1
+    enable_presets: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channels: [2, 3]
+    name: "Floor heating"
+    id: climate_zone_2
+    device_id: subdev_zone_2
+    enable_presets: false
+
+sensor:
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: temperature
+    name: "Temperature"
+    id: zone_1_temperature
+    device_id: subdev_zone_1
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: floor_temperature
+    name: "Floor temperature"
+    id: zone_1_floor_temperature
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: dew_point
+    name: "Dew point"
+    id: zone_1_dew_point
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: humidity
+    name: "Humidity"
+    id: zone_1_humidity
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: battery
+    name: "Battery"
+    id: zone_1_battery
+    device_id: subdev_zone_1
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: rssi
+    name: "Signal strength"
+    id: zone_1_rssi
+    device_id: subdev_zone_1
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: rssi_element
+    name: "Thermostat signal strength"
+    id: zone_1_rssi_element
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: current
+    name: "Actuator current"
+    id: zone_1_current
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: power
+    name: "Actuator power"
+    id: zone_1_power
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: desired_temperature
+    name: "Desired temperature"
+    id: zone_1_desired_temperature
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: total_current
+    name: "Total actuator current"
+    id: wavin_total_current
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: total_power
+    name: "Total actuator power"
+    id: wavin_total_power
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: inlet_temperature
+    name: "Inlet temperature"
+    id: wavin_inlet_temperature
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: dhw_temperature
+    name: "Domestic hot water temperature"
+    id: wavin_dhw_temperature
+    disabled_by_default: true
+
+binary_sensor:
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: channel_paired
+    name: "Channel 1 paired status"
+    id: channel_1_paired
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: online
+    name: "Thermostat online"
+    id: zone_1_online
+    device_id: subdev_zone_1
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: lost
+    name: "Thermostat offline"
+    id: zone_1_lost
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: low_battery
+    name: "Low battery"
+    id: zone_1_low_battery
+    device_id: subdev_zone_1
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channels: [1, 2]
+    type: heating_demand
+    name: "Heating demand"
+    id: zone_1_heating_demand
+    device_id: subdev_zone_1
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: overcurrent
+    name: "Actuator overcurrent"
+    id: zone_1_overcurrent
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: frost_alarm
+    name: "Frost alarm"
+    id: zone_1_frost_alarm
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: blocked
+    name: "Output blocked"
+    id: zone_1_blocked
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: floor_sensor_present
+    name: "Floor sensor present"
+    id: zone_1_floor_sensor_present
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: global_standby
+    name: "Global standby"
+    id: wavin_global_standby
+    disabled_by_default: true
+
+switch:
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: child_lock
+    name: "Child lock"
+    id: zone_1_child_lock
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: service_lock
+    name: "Service menu lock"
+    id: zone_1_service_lock
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: adaptive_mode
+    name: "Adaptive mode"
+    id: zone_1_adaptive_mode
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    channel: 1
+    type: floor_sensor_enable
+    name: "Floor sensor"
+    id: zone_1_floor_sensor_enable
+    device_id: subdev_zone_1
+    disabled_by_default: true
+
+text_sensor:
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: device_name
+    name: "Controller model"
+    id: wavin_device_name
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: hardware_version
+    name: "Hardware version"
+    id: wavin_hardware_version
+    disabled_by_default: true
+
+  - platform: wavin_ahc9000
+    wavin_ahc9000_id: wavin_hub
+    type: software_version
+    name: "Software version"
+    id: wavin_software_version
+    disabled_by_default: true
