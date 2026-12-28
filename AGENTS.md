@@ -57,7 +57,7 @@ All AI interactions, Python codegen modules, C++ headers/sources, YAML examples/
   ```
 
 ### 3.2 Mandatory local validation before every commit
-- Fast schema, syntax, and hygiene check:
+- Fast schema, syntax, documentation, and hygiene check (verifies `README.md` header/badges/sections/Sentence case and root `LICENSE` per the workspace `.agents/rules/github-documentation.md` standard):
   ```bash
   python3 scripts/validate.py
   ```

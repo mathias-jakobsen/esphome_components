@@ -20,6 +20,85 @@ SEMVER_RE = re.compile(r"^\d+\.\d+\.\d+(?:-(?:beta|rc)\d{2})?$")
 EMOJI_RE = re.compile(r"[\U0001F300-\U0001FAFF\U00002600-\U000027BF]")
 EXCLUDED_DIRS = {".git", ".venv", ".esphome", ".pio", "__pycache__", "build"}
 TEXT_SUFFIXES = {".py", ".h", ".hpp", ".c", ".cpp", ".yaml", ".yml", ".json", ".md"}
+GITHUB_OWNER_REPO = "mathias-jakobsen/esphome_components"
+REQUIRED_README_SECTIONS = [
+    "Features",
+    "Installation",
+    "Quick start",
+    "Configuration",
+    "Troubleshooting",
+    "Development and validation",
+    "License",
+]
+HEADING_PROPER_NOUNS = {
+    "Home", "Assistant", "HACS", "GitHub", "ESPHome", "YAML", "UI", "CI", "MIT",
+    "RS485", "RTU", "UART", "ESP8266", "ESP32", "Modbus", "Wavin", "AHC9000",
+    "Jablotron", "AC-116", "CRC16", "RSSI", "OTA", "DHW",
+}
+
+
+def validate_heading_sentence_case(heading: str) -> None:
+    """Verify a Markdown heading uses Sentence case."""
+    cleaned = re.sub(r"`[^`]+`", "", heading)
+    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned).strip()
+    if not cleaned:
+        return
+    for segment in re.split(r"\s+-\s+|:\s+|\s+/\s+", cleaned):
+        words = re.findall(r"[A-Za-z][A-Za-z0-9-]*", segment)
+        if not words:
+            continue
+        for word in words[1:]:
+            if word[0].isupper() and not word.isupper() and word not in HEADING_PROPER_NOUNS:
+                raise SystemExit(
+                    f"ERROR: README.md heading '{heading}' appears to use Title Case "
+                    f"(unexpected capitalized word '{word}'); use Sentence case."
+                )
+
+
+def validate_documentation() -> None:
+    """Enforce the workspace GitHub documentation standard on README.md and LICENSE."""
+    readme_path = ROOT / "README.md"
+    license_path = ROOT / "LICENSE"
+    if not readme_path.is_file():
+        raise SystemExit("ERROR: Missing README.md in repository root.")
+    if not license_path.is_file() or "MIT License" not in license_path.read_text(encoding="utf-8"):
+        raise SystemExit("ERROR: Missing or non-MIT LICENSE file in repository root.")
+
+    readme = readme_path.read_text(encoding="utf-8")
+    required_snippets = [
+        (f"img.shields.io/github/v/release/{GITHUB_OWNER_REPO}", "latest release badge"),
+        (f"github.com/{GITHUB_OWNER_REPO}/actions/workflows/validate.yaml/badge.svg", "CI validation badge"),
+        (f"img.shields.io/github/license/{GITHUB_OWNER_REPO}", "license badge"),
+    ]
+    for snippet, label in required_snippets:
+        if snippet not in readme:
+            raise SystemExit(f"ERROR: README.md is missing required {label} ({snippet}).")
+
+    in_code_block = False
+    h2_headings: list[str] = []
+    for line in readme.splitlines():
+        if line.strip().startswith("```"):
+            in_code_block = not in_code_block
+            continue
+        if in_code_block:
+            continue
+        if line.startswith("## "):
+            title = line[3:].strip()
+            h2_headings.append(title)
+            validate_heading_sentence_case(title)
+        elif line.startswith("### "):
+            validate_heading_sentence_case(line[4:].strip())
+
+    last_idx = -1
+    for required in REQUIRED_README_SECTIONS:
+        if required not in h2_headings:
+            raise SystemExit(f"ERROR: README.md is missing required section '## {required}'.")
+        idx = h2_headings.index(required)
+        if idx < last_idx:
+            raise SystemExit(
+                f"ERROR: README.md section '## {required}' is out of canonical order."
+            )
+        last_idx = idx
 
 
 def resolve_esphome_executable() -> str | None:
@@ -110,6 +189,7 @@ def main() -> int:
 
     version = validate_version()
     py_files = validate_python_syntax()
+    validate_documentation()
     checked_files = validate_no_emojis()
 
     fixture_summary = "skipped"
